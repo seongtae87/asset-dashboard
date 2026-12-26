@@ -158,7 +158,13 @@ const Buy = (() => {
   /* ---------- 1, 2 실거래가 ---------- */
   let META, deals = {}, pickC = null;
   const base = 'deals/';
-  const getJson = async f => { const r = await fetch(base + f); if (!r.ok) throw new Error(r.status); return r.json(); };
+  // 거래 파일은 압축 후 암호화돼 있다. 열쇠(D.dk)는 비밀번호로 연 앱 자료 안에 있다
+  const getJson = async f => {
+    const r = await fetch(base + f + '.bin'); if (!r.ok) throw new Error(r.status);
+    const b = new Uint8Array(await r.arrayBuffer()), k = await crypto.subtle.importKey('raw', Uint8Array.from(atob(D.dk), c => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
+    const z = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, k, b.slice(12));
+    return new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+  };
   // 단지 자료: [종류, 동 번호, 이름, 지번, 준공, [[yyyymmdd, 면적, 층, 만원, 직거래]...]]
   const near = (c, m2) => c[5].filter(d => Math.abs(d[1] / m2 - 1) <= 0.1);
   // 매일 오차를 재는 방법과 같다: 최근 거래 5건의 면적당 가격 가운데값
@@ -222,7 +228,7 @@ const Buy = (() => {
     const listing = () => {
       const d = deals[$('bCode').value], q = $('bQ').value.replace(/\s/g, '');
       if (!d) return;
-      const hit = d.c.filter(c => !q || (c[2] + d.u[c[1]] + c[3]).replace(/\s/g, '').includes(q) || (d.u[c[1]] + c[2]).replace(/\s/g, '').includes(q)).slice(0, 30);
+      const hit = d.c.filter(c => !q || (c[2] + d.u[c[1]] + c[3]).replace(/\s/g, '').includes(q) || (d.u[c[1]] + c[2]).replace(/\s/g, '').includes(q)).sort((a, b) => b[5].length - a[5].length).slice(0, 30);
       $('bOut').innerHTML = '';
       $('bList').innerHTML = hit.length ? `<div class="lessons">${hit.map(c => `<button type="button" class="lesson" data-c="${d.c.indexOf(c)}"><span class="num" style="width:auto;padding:0 8px;border-radius:99px">${esc(c[0])}</span><span>${esc(c[2] || c[3])}<br><span class="sub">${esc(d.u[c[1]])} ${esc(c[3])} · 거래 ${c[5].length}건</span></span></button>`).join('')}</div>` : '<p class="note">찾는 건물이 없습니다. 최근 24개월 거래가 있는 곳만 나옵니다.</p>';
     };
@@ -230,13 +236,13 @@ const Buy = (() => {
     const pickCode = async () => {
       const code = $('bCode').value; if (!code) return;
       $('bList').innerHTML = '<p class="note">거래 자료를 불러오는 중입니다.</p>'; $('bOut').innerHTML = '';
-      try { deals[code] ??= await getJson(code + '.json'); } catch (e) { $('bList').innerHTML = '<p class="note">거래 자료를 불러오지 못했습니다. 잠시 뒤 다시 해 보세요.</p>'; return; }
+      try { deals[code] ??= await getJson(code); } catch (e) { $('bList').innerHTML = '<p class="note">거래 자료를 불러오지 못했습니다. 잠시 뒤 다시 해 보세요.</p>'; return; }
       if (!$('bCode') || $('bCode').value !== code) return;
       S.code = code; save(); listing();
     };
     $('bCode').onchange = pickCode; $('bQ').oninput = listing;
     (async () => {
-      try { META ??= await getJson('meta.json'); } catch (e) { $('bList').innerHTML = '<p class="note">거래 자료를 불러오지 못했습니다. 인터넷 연결을 확인하세요.</p>'; return; }
+      try { META ??= await getJson('meta'); } catch (e) { $('bList').innerHTML = '<p class="note">거래 자료를 불러오지 못했습니다. 인터넷 연결을 확인하세요.</p>'; return; }
       if (!$('bCode')) return;
       $('bCode').innerHTML = '<option value="">고르세요</option>' + META.regions.map(r => `<option value="${r[0]}" ${r[0] === S.code ? 'selected' : ''}>${esc(r[1])}</option>`).join('');
       if (S.code) await pickCode();
