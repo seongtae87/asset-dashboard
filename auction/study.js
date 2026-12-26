@@ -178,10 +178,9 @@ function renderStudy() {
 }
 
 function showView(v) {
-  const s = v === 'study';
-  $('study').hidden = !s; $('homes').hidden = s;
+  for (const k of ['homes', 'study', 'buy']) $(k).hidden = k !== v;
   document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
-  history.replaceState(null, '', s ? '#study' : location.pathname);
+  history.replaceState(null, '', v === 'homes' ? location.pathname : '#' + v);
   scrollTo(0, 0);
 }
 
@@ -190,5 +189,5 @@ function initStudy() {
   renderStudy();
   $('views').onclick = e => { const b = e.target.closest('button'); if (b) showView(b.dataset.v); };
   $('study').onclick = e => { const b = e.target.closest('.lesson'); if (b) openLesson(+b.dataset.l); else if (e.target.closest('#drill')) openDrill(); };
-  showView(location.hash === '#study' ? 'study' : 'homes');
+  showView(['#study', '#buy'].includes(location.hash) ? location.hash.slice(1) : 'homes');
 }
