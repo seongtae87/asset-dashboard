@@ -128,7 +128,7 @@ const Buy = (() => {
   /* ---------- 저장 ---------- */
   const KEY = 'auctionBuy.v1';
   let S = { price: 80000, m2: 84, area: 'reg', who: 'none', homes: 1, office: false, income: 7000, debt: 0, loan: 30000, rate: 4.2, years: 30, product: '5년마다 바뀌는 고정',
-    etc: 100, move: 200, fix: 0, take: 0, auction: false, hold: 5, work: '', cands: [], code: '', name: '' };
+    etc: 100, move: 200, fix: 0, take: 0, auction: false, hold: 5, work: '', cands: [], code: '', name: '', place: '' };
   const load = () => { try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {} };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
@@ -213,7 +213,7 @@ const Buy = (() => {
       <label class="fl"><span>단지나 건물 이름, 동 이름</span><input id="bQ" type="search" placeholder="예: 래미안, 목동" autocomplete="off"></label></div>
       <div id="bList"></div><div id="bOut"></div>`);
     const show = c => {
-      pickC = c; S.name = c[2] || c[3];
+      pickC = c; S.name = c[2] || c[3]; S.place = '';
       const as = areasOf(c); let a = as.some(v => v[0] === Math.round(S.m2)) ? Math.round(S.m2) : [...as].sort((x, y) => y[1] - x[1])[0][0];
       $('bList').innerHTML = '';
       const draw = () => {
@@ -337,15 +337,74 @@ const Buy = (() => {
       e.currentTarget.href = 'https://www.google.com/maps/dir/?api=1&travelmode=transit&origin=' + encodeURIComponent(a) + '&destination=' + encodeURIComponent(b); };
     wireCands('go', c => { const m = +$('cMin').value; if (m) c.min = m; });
   };
+  /* 단지 관리비: [이름, 동, 지번, 세대수, 준공, 난방, 전용면적 합, [인건비, 경비, 청소, 승강기, 수선·안전, 나머지], 그 밖의 사용료, 장기수선충당금,
+     여름, 겨울]. 계절 칸은 [난방, 온수, 가스, 전기, 수도]마다 공용, 세대 순서다. 금액은 단지 전체의 한 달 합계(원) */
+  const feeOf = (c, m2) => {
+    const k = c[6] ? m2 / c[6] : 1 / c[3], add = a => a.reduce((x, y) => x + y, 0), pair = (z, i) => z ? (z[i * 2] + z[i * 2 + 1]) * k : null;
+    const mean = i => { const v = [pair(c[10], i), pair(c[11], i)].filter(x => x !== null); return v.length ? add(v) / v.length : 0; };
+    const use = z => z ? add(z) * k : null, common = c[7].map(v => v * k), etc = c[8] * k, ltc = c[9] === null ? null : c[9] * k;
+    const base = add(common) + etc + (ltc || 0), elec = mean(3), rest = mean(0) + mean(1) + mean(2) + mean(4);
+    // 세대가 쓴 요금이 단지 합계에 없으면 따로 내는 집이다. 세대 몫을 공용 칸에 몰아 신고한 단지가 있어, 한 집당 금액이 크면 들어 있는 것으로 본다
+    const seen = (i, min) => [c[10], c[11]].some(z => z && (z[i * 2 + 1] > 0 || z[i * 2] / c[3] >= min));
+    const apart = [['전기', seen(3, 20000)], ['수도', seen(4, 5000)], [c[5] === '개별난방' ? '가스(난방)' : '난방', seen(0, 10000) || seen(1, 10000) || seen(2, 10000)]].filter(v => !v[1]).map(v => v[0]);
+    return { common, etc, ltc, elec, rest, base, summer: c[10] ? base + use(c[10]) : null, winter: c[11] ? base + use(c[11]) : null, total: base + elec + rest, apart, unit: c[6] ? add(c[7]) / c[6] : null };
+  };
   const t7 = () => {
     const f = [['f1', '일반관리비 (경비, 청소 포함)'], ['f2', '전기'], ['f3', '수도, 난방, 온수'], ['f4', '장기수선충당금과 기타']];
-    openSheet('관리비', `<h2>한 달 관리비와 10년 유지비</h2><div class="form"><label class="fl"><span>단지 이름</span><input id="cName" value="${esc(S.name || '')}"></label><label class="fl"><span>전용면적</span><span class="fi"><input id="cM2" type="number" min="0" value="${S.m2}"><i>㎡</i></span></label>
-      ${f.map(v => `<label class="fl"><span>${v[1]}</span><span class="fi"><input id="${v[0]}" type="number" inputmode="decimal" min="0"><i>만원</i></span></label>`).join('')}</div><p class="para" id="fSum" role="status"></p><button type="button" class="more" id="cAdd">후보에 저장</button><h3>후보 비교</h3><div data-out></div>
-      <div class="links">${link('https://www.k-apt.go.kr', '공동주택관리정보(K-apt)에서 단지 관리비 찾기')}</div>${note('K-apt에서 단지를 찾으면 달마다 공개된 관리비가 나옵니다. 겨울과 여름 고지서를 둘 다 보세요. 빌라는 공개 자료가 없어 집주인에게 고지서를 달라고 해야 합니다.')}`);
+    openSheet('관리비', `<h2>한 달 관리비와 10년 유지비</h2><div class="form"><label class="fl"><span>시군구</span><select id="kCode"><option value="">고르세요</option></select></label>
+      <label class="fl"><span>단지 이름이나 동 이름</span><input id="kQ" type="search" placeholder="예: 목동, 우성" autocomplete="off"></label></div><div id="kList" role="status"></div><div id="kOut"></div>
+      <h3>고지서 금액 넣고 비교하기</h3><p class="note">단지를 고르면 아래 칸이 자동으로 채워집니다. 고지서가 있으면 그 금액으로 고치세요.</p>
+      <div class="form"><label class="fl"><span>이름</span><input id="cName" value="${esc(S.name || '')}"></label><label class="fl"><span>전용면적</span><span class="fi"><input id="cM2" type="number" min="0" value="${S.m2}"><i>㎡</i></span></label>
+      ${f.map(v => `<label class="fl"><span>${v[1]}</span><span class="fi"><input id="${v[0]}" type="number" inputmode="decimal" min="0" step="any"><i>만원</i></span></label>`).join('')}</div><p class="para" id="fSum" role="status"></p><button type="button" class="more" id="cAdd">후보에 저장</button><h3>후보 비교</h3><div data-out></div>
+      <div class="links">${link('https://www.k-apt.go.kr', '공동주택관리정보(K-apt) 열기')}</div>${note('관리비를 공개하는 아파트 단지만 나옵니다. 빌라와 작은 단지는 공개 자료가 없어 집주인에게 고지서를 달라고 해야 합니다.')}`);
     const sum = () => f.reduce((a, v) => a + (+$(v[0]).value || 0), 0);
     const show = () => { const s = sum(), m = +$('cM2').value; $('fSum').textContent = s ? `한 달 ${won(s * MAN)}, 1년 ${won(s * 12 * MAN)}, 10년 ${won(s * 120 * MAN)}${m ? `. 1㎡에 ${Math.round(s * MAN / m).toLocaleString()}원` : ''}` : ''; };
-    [...f.map(v => v[0]), 'cM2'].forEach(i => $(i).oninput = show);
+    let cur = null, data = null;
+    const draw = () => {
+      if (!cur) return;
+      const m2 = +$('cM2').value || 84, r = feeOf(cur, m2), w = v => v < 100 * MAN ? `${(v / MAN).toFixed(1)}만원` : won(v), mon = y => `${y.slice(0, 4)}년 ${+y.slice(4)}월`;
+      const units = data.c.filter(c => c[6]).map(c => feeOf(c, 84).unit), mid = units.length >= 10 ? median(units) : null, gap = mid && r.unit ? Math.round((r.unit / mid - 1) * 100) : null;
+      const odd = r.unit !== null && mid && (r.unit > mid * 3 || r.unit < mid / 3);
+      $('kOut').innerHTML = `<h3 style="font-size:16px">${esc(cur[0])} <span class="sub">${esc(cur[1])} ${esc(cur[2])} · ${cur[3].toLocaleString()}세대${cur[4] ? ' · ' + cur[4] + '년' : ''}${cur[5] ? ' · ' + esc(cur[5]) : ''}</span></h3>
+        <h3>${cur[6] ? `전용 ${m2}㎡라면 한 달에` : '한 집 평균으로 한 달에'}</h3>${kv([...['인건비', '경비', '청소', '승강기', '수선과 안전점검', '나머지 공용관리비'].map((n, i) => [n, w(r.common[i])]).filter((v, i) => r.common[i] >= 500), ...(r.etc >= 500 ? [['폐기물, 보험 등', w(r.etc)]] : []),
+          ['장기수선충당금', r.ltc === null ? '자료 없음' : w(r.ltc)], ['전기, 수도, 난방 (평균)', w(r.elec + r.rest)], ['한 달 평균', w(r.total), 'sum'], ...(r.summer !== null ? [[`여름 (${mon(data.ym[0])})`, w(r.summer)]] : []), ...(r.winter !== null ? [[`겨울 (${mon(data.ym[1])})`, w(r.winter)]] : []), ['10년이면', won(r.total * 120)]])}
+        ${odd ? note('<b>같은 지역 단지와 차이가 너무 큽니다.</b> 단지가 잘못 신고했을 수 있으니 고지서로 확인하세요.') : gap !== null ? `<p class="para"><span class="badge ${gap > 15 ? 'v2' : gap < -15 ? 'v0' : 'v1'}">${gap > 15 ? '비싼 편' : gap < -15 ? '싼 편' : '보통'}</span> 공용관리비가 같은 지역 단지 ${units.length}곳의 가운데 값${gap ? `보다 ${Math.abs(gap)}% ${gap > 0 ? '비쌉니다' : '쌉니다'}` : '과 같습니다'}.</p>` : ''}
+        ${r.apart.length ? note(`<b>${r.apart.join(', ')} 요금은 이 금액에 없습니다.</b> 단지가 공개한 합계에 각 집이 쓴 요금이 없어, 집마다 따로 낼 가능성이 큽니다.`) : ''}
+        ${note(`단지 전체 금액을 ${cur[6] ? '전용면적 비율로' : '세대수로'} 나눈 어림값입니다. 실제로는 쓴 양과 단지의 계산 방식에 따라 다릅니다.${cur[6] ? '' : ' 이 단지는 면적 자료가 맞지 않아 면적은 반영하지 못했습니다.'} 장기수선충당금은 집주인이 내는 돈입니다.`)}`;
+      const put = (id, v) => { $(id).value = +(v / MAN).toFixed(1); };
+      put('f1', r.common.reduce((a, b) => a + b, 0)); put('f2', r.elec); put('f3', r.rest); put('f4', (r.ltc || 0) + r.etc); show();
+    };
+    const pick = c => { cur = c; $('kList').innerHTML = ''; $('cName').value = S.name = c[0]; save(); draw(); };
+    const listing = () => {
+      if (!data) return;
+      const q = $('kQ').value.replace(/\s/g, ''), hit = data.c.filter(c => !q || (c[0] + c[1] + c[2]).replace(/\s/g, '').includes(q) || (c[1] + c[0]).replace(/\s/g, '').includes(q));
+      cur = null; $('kOut').innerHTML = '';
+      $('kList').innerHTML = (hit.length ? `<div class="lessons">${hit.slice(0, 30).map(c => `<button type="button" class="lesson" data-c="${data.c.indexOf(c)}"><span>${esc(c[0])}<br><span class="sub">${esc(c[1])} ${esc(c[2])} · ${c[3].toLocaleString()}세대</span></span></button>`).join('')}</div>${hit.length > 30 ? note(`${hit.length}곳 가운데 30곳만 보입니다. 이름을 더 적어 보세요.`) : ''}` : note('찾는 단지가 없습니다. 관리비를 공개하지 않는 단지일 수 있습니다.'))
+        + (data.c.length < data.all * 0.8 ? note(`이 지역 ${data.all}단지 가운데 ${data.c.length}단지의 자료가 들어와 있습니다. 나머지는 매일 새벽에 채워집니다.`) : '');
+    };
+    $('kList').onclick = e => { const b = e.target.closest('[data-c]'); if (b) pick(data.c[+b.dataset.c]); };
+    $('kQ').oninput = listing;
+    const pickCode = async spot => {
+      const code = $('kCode').value; data = cur = null; $('kOut').innerHTML = ''; if (!code) { $('kList').innerHTML = ''; return; }
+      $('kList').innerHTML = note('관리비 자료를 불러오는 중입니다.');
+      let d; try { d = await getJson('fee' + code); } catch (e) { if ($('kCode')?.value === code) $('kList').innerHTML = note(e.message === '404' ? '이 지역은 아직 자료를 모으는 중입니다. 매일 새벽에 채워집니다.' : '관리비 자료를 불러오지 못했습니다. 잠시 뒤 다시 해 보세요.'); return; }
+      if ($('kCode')?.value !== code) return;
+      data = d;
+      const same = spot && d.c.find(c => c[2] === spot[1] && c[1].split(' ').pop() === spot[0]);
+      if (same) pick(same); else listing();
+    };
+    $('kCode').onchange = () => { S.code = $('kCode').value; S.place = ''; save(); pickCode(); };
+    [...f.map(v => v[0])].forEach(i => $(i).oninput = show); $('cM2').oninput = () => { cur ? draw() : show(); };
     wireCands('fee', c => { const s = sum(); if (s) c.fee = +s.toFixed(1); if (+$('cM2').value) c.m2 = +$('cM2').value; });
+    (async () => {
+      try { META ??= await getJson('meta'); } catch (e) { if ($('kList')) $('kList').innerHTML = note('자료를 불러오지 못했습니다. 인터넷 연결을 확인하세요.'); return; }
+      if (!$('kCode')) return;
+      const code = S.place ? META.regions.find(r => r[1] === S.place)?.[0] : S.code;
+      $('kCode').innerHTML = '<option value="">고르세요</option>' + META.regions.map(r => `<option value="${r[0]}" ${r[0] === code ? 'selected' : ''}>${esc(r[1])}</option>`).join('');
+      // 공매 물건이나 실거래가에서 보던 건물이면 지번으로 바로 찾는다
+      const at = S.place ? String(S.name).match(/(\S+[동읍면리가로])\s+(산?\d+(?:-\d+)?)/)?.slice(1) : pickC && deals[code]?.c.includes(pickC) ? [deals[code].u[pickC[1]].split(' ').pop(), pickC[3]] : null;
+      if (code) pickCode(at);
+    })();
   };
 
   /* ---------- 6 개발 호재 ---------- */
@@ -415,7 +474,7 @@ const Buy = (() => {
 
   /* ---------- 첫 화면 ---------- */
   const TOOLS = [['실거래가 분석', '최근 24개월 거래와 가격 흐름', t1], ['적정 매수가', '부르는 값이 비싼지 판단', t2], ['대출 계산', '한도와 매달 갚을 돈', t3], ['총비용', '취득세, 중개보수까지 전부', t4], ['출퇴근 시간', '직장까지 걸리는 시간 비교', t5],
-    ['개발 호재', '계획이 어디까지 왔는지', t6], ['관리비', '한 달, 10년 유지비 비교', t7], ['등기부 검토', '붙여 넣으면 위험한 권리 찾기', t8], ['계약서 검토', '빠진 조항과 조심할 말 찾기', t9], ['자금 시뮬레이션', '금리 상승, 집값 하락 대비', t10]];
+    ['개발 호재', '계획이 어디까지 왔는지', t6], ['관리비', '단지를 고르면 한 달 금액 자동 계산', t7], ['등기부 검토', '붙여 넣으면 위험한 권리 찾기', t8], ['계약서 검토', '빠진 조항과 조심할 말 찾기', t9], ['자금 시뮬레이션', '금리 상승, 집값 하락 대비', t10]];
   const regionType = code => !code ? S.area : code.startsWith('11') || RULES.regulated.includes(code) ? 'reg' : /^(28|41)/.test(code) ? 'cap' : 'loc';
   const NAMES = '수원 장안구,수원 팔달구,수원 영통구,성남 수정구,성남 중원구,성남 분당구,안양 동안구,광명시,과천시,구리시,의왕시,하남시,용인 기흥구,용인 수지구,화성 동탄구'.split(',');
   // 공매 물건에서 넘어올 때 값을 채운다
@@ -423,6 +482,7 @@ const Buy = (() => {
     Object.assign(S, { price: Math.round((x.p || 0) / MAN), m2: x.m2 || S.m2, auction: true, take: Math.round((x.b || x.bk || 0) / MAN), office: x.kind === '오피스텔', name: x.map, unk: x.b == null || (x.chk || []).some(c => c.includes('인수 부담 안내')),
       loan: Math.min(S.loan, Math.round((x.p || 0) / MAN * 0.4)),
       area: x.sd.startsWith('서울') || (x.sd.startsWith('경기') && NAMES.includes(String(x.sg).replace('시 ', ' '))) ? 'reg' : 'cap' });
+    S.place = x.sd.slice(0, 2) + ' ' + String(x.sg).replace('시 ', ' ');
     save(); t4();
   };
   const init = () => {
@@ -434,5 +494,5 @@ const Buy = (() => {
       if (c) { const old = c.textContent; try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = '복사했습니다'; } catch (err) { c.textContent = '복사가 막혀 있습니다'; } setTimeout(() => { c.textContent = old; }, 1500); }
     });
   };
-  return { init, fromItem, pay, balance, limit, taxOf, fee, stamp, readRegistry, readContract, estimate, state: () => S };
+  return { init, fromItem, pay, balance, limit, taxOf, fee, stamp, readRegistry, readContract, estimate, feeOf, state: () => S };
 })();
